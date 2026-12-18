@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import secrets
+import socket
 import time
 import uuid
 from datetime import datetime, timezone
@@ -23,20 +25,29 @@ from src.schemas.models import (
     ResearchToStrategist,
     ScoutToResearcher,
     TraceEvent,
+    EvidenceItem,
     WorkflowComplete,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
+_LOCAL_SEEDS: dict[str, str] = {}
 
 
 def _seed(name: str) -> str:
     configured = os.getenv(name)
     if configured:
         return configured
-    generated = secrets.token_hex(32)
-    print(f"DEMO: {name} missing; generated an ephemeral local identity for this process.")
-    return generated
+    if name not in _LOCAL_SEEDS:
+        _LOCAL_SEEDS[name] = secrets.token_hex(32)
+        print(f"DEMO: {name} missing; generated an ephemeral local identity for this process.")
+    return _LOCAL_SEEDS[name]
+
+
+def _free_port() -> int:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return int(listener.getsockname()[1])
 
 
 def build_agents(
@@ -52,6 +63,7 @@ def build_agents(
     store = store or Store(ROOT / "data" / "signalpilot.sqlite")
     audit = audit or AuditLogger(ROOT / "data" / "audit.jsonl")
     adapter_registry = adapter_registry or AdapterRegistry(ROOT / "config" / "marketplace_slots.json")
+    adapter_registry.begin_run()
     agents = {
         "scout": Agent(name="signal-scout", seed=_seed("SCOUT_SEED")),
         "researcher": Agent(name="account-researcher", seed=_seed("RESEARCHER_SEED")),
@@ -140,9 +152,56 @@ def build_agents(
         started = state["sent_at"].get("scout", time.perf_counter())
         opportunities = [score_opportunity(message.profile, signal) for signal in message.signals]
         if message.profile.mode == "enhanced":
-            result = await adapter_registry.invoke("enrichment", {"companies": [o.company for o in opportunities]})
-            state["adapters"].append({"slot": "enrichment", "status": result.status, "error": result.error})
-            audit.append("adapter", "invoke", details={"run_id": run_id, "slot": "enrichment", "status": result.status})
+            for opportunity in opportunities:
+                result = await adapter_registry.invoke(
+                    "enrichment",
+                    {"company": opportunity.company, "fields": ["industry", "employee_count", "funding", "location", "website"]},
+                )
+                provider = os.getenv("GLASSER_PROVIDER", "")
+                endpoint = os.getenv("GLASSER_ENDPOINT", "")
+                call = {
+                    "slot": "enrichment",
+                    "provider": provider,
+                    "endpoint": endpoint,
+                    "status": result.status,
+                    "latency_ms": result.latency_ms,
+                    "cost_usd": result.data.get("cost_usd"),
+                    "error": result.error,
+                }
+                state["adapters"].append(call)
+                audit.append(
+                    "adapter",
+                    "invoke",
+                    details={"run_id": run_id, **call},
+                )
+                state["seq"] += 1
+                adapter_event = TraceEvent(
+                    run_id=run_id,
+                    seq=state["seq"],
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                    sender_name="Glasser",
+                    sender_address="",
+                    recipient_name=agents["researcher"].name,
+                    recipient_address=agents["researcher"].address,
+                    message_type="CompanyEnrichment",
+                    latency_ms=result.latency_ms,
+                    status=result.status,
+                    origin="Marketplace: Glasser",
+                    payload_summary=f"{opportunity.company}; endpoint={endpoint or 'unconfigured'}; cost_usd={result.data.get('cost_usd') or 'unknown'}",
+                )
+                store.save_trace(adapter_event)
+                if result.status in {"OK", "CACHED"}:
+                    enriched = result.data.get("result", {})
+                    opportunity.evidence.append(
+                        EvidenceItem(
+                            evidence_id=f"ev-glasser-{opportunity.opportunity_id}",
+                            claim=f"Glasser enrichment response: {json.dumps(enriched, sort_keys=True)[:700]}",
+                            source_url=result.data.get("run_url", "https://app.glasser.ai/"),
+                            origin="marketplace:Glasser",
+                            creator_credit="Glasser",
+                        )
+                    )
+                    opportunity.gaps_or_risks.append("Review Glasser enrichment output and source before relying on it.")
         state["opportunities"] = opportunities
         for opportunity in opportunities:
             store.save_opportunity(run_id, opportunity)
@@ -171,7 +230,7 @@ def build_agents(
         state["drafts"] = message.drafts
         state["complete"].set()
 
-    bureau = Bureau(agents=list(agents.values()))
+    bureau = Bureau(agents=list(agents.values()), port=_free_port())
     store.save_run(run_id, profile.mode, "LOCAL_SEED_DATA", datetime.now(timezone.utc).isoformat())
     audit.append("orchestrator", "run_started", details={"run_id": run_id, "mode": profile.mode})
     return bureau, agents, state["complete"], state

@@ -94,3 +94,41 @@ class Store:
                 (run_id,),
             ).fetchall()
         return [json.loads(row["payload_json"]) for row in rows]
+
+    def get_run(self, run_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            run = connection.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            if run is None:
+                return None
+            opportunities = connection.execute(
+                "SELECT payload_json FROM opportunities WHERE run_id = ? ORDER BY opportunity_id", (run_id,)
+            ).fetchall()
+            drafts = connection.execute(
+                "SELECT opportunity_id, status, payload_json FROM drafts WHERE run_id = ? ORDER BY opportunity_id", (run_id,)
+            ).fetchall()
+        return {
+            **dict(run),
+            "opportunities": [json.loads(row["payload_json"]) for row in opportunities],
+            "drafts": [
+                {"status": row["status"], **json.loads(row["payload_json"])}
+                for row in drafts
+            ],
+            "trace": self.fetch_trace(run_id),
+        }
+
+    def get_draft(self, opportunity_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT status, payload_json FROM drafts WHERE opportunity_id = ?", (opportunity_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return {"status": row["status"], **json.loads(row["payload_json"])}
+
+    def list_runs(self, limit: int = 25) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT run_id, mode, data_label, created_at FROM runs ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
