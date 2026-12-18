@@ -1,0 +1,37 @@
+{
+  "slots": [
+    {
+      "slot": "enrichment",
+      "name": "",
+      "creator": "",
+      "price": null,
+      "marketplace_ref": "",
+      "endpoint_or_address": "",
+      "timeout_seconds": 5,
+      "limitations": "No creation has been purchased or configured.",
+      "last_status": "NOT_CONFIGURED"
+    },
+    {
+      "slot": "extraction",
+      "name": "",
+      "creator": "",
+      "price": null,
+      "marketplace_ref": "",
+      "endpoint_or_address": "",
+      "timeout_seconds": 5,
+      "limitations": "No creation has been purchased or configured.",
+      "last_status": "NOT_CONFIGURED"
+    },
+    {
+      "slot": "verification",
+      "name": "",
+      "creator": "",
+      "price": null,
+      "marketplace_ref": "",
+      "endpoint_or_address": "",
+      "timeout_seconds": 5,
+      "limitations": "No creation has been purchased or configured.",
+      "last_status": "NOT_CONFIGURED"
+    }
+  ]
+}

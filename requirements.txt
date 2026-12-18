@@ -1,0 +1,4 @@
+uagents>=0.25.5,<0.26
+pydantic>=2.7,<3
+python-dotenv>=1.0,<2
+pytest>=8,<9
