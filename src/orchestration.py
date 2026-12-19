@@ -35,6 +35,16 @@ load_dotenv(ROOT / ".env")
 _LOCAL_SEEDS: dict[str, str] = {}
 
 
+class _LocalWorkflowAgent(Agent):
+    """Per-run workflow agent; it has no public Agentverse registration."""
+
+    async def _update_agent_status(self, active: bool) -> None:
+        # These agents exist only for one API request and have no public
+        # Almanac endpoint. Avoid blocking startup/shutdown on status updates
+        # for agents that were never registered.
+        return None
+
+
 def _seed(name: str) -> str:
     configured = os.getenv(name)
     if configured:
@@ -73,9 +83,9 @@ def build_agents(
     bureau_port = _free_port()
     local_submit_endpoint = f"http://127.0.0.1:{bureau_port}/submit"
     agents = {
-        "scout": Agent(name="signal-scout", seed=_seed("SCOUT_SEED")),
-        "researcher": Agent(name="account-researcher", seed=_seed("RESEARCHER_SEED")),
-        "strategist": Agent(name="outreach-strategist", seed=_seed("STRATEGIST_SEED")),
+        "scout": _LocalWorkflowAgent(name="signal-scout", seed=_seed("SCOUT_SEED")),
+        "researcher": _LocalWorkflowAgent(name="account-researcher", seed=_seed("RESEARCHER_SEED")),
+        "strategist": _LocalWorkflowAgent(name="outreach-strategist", seed=_seed("STRATEGIST_SEED")),
     }
     if len({agent.address for agent in agents.values()}) != 3:
         raise ValueError("Agent seeds must resolve to three distinct uAgent addresses.")
