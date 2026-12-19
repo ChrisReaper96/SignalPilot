@@ -64,6 +64,7 @@ def _free_port() -> int:
 def build_agents(
     profile: BusinessProfile,
     *,
+    loop: asyncio.AbstractEventLoop | None = None,
     run_id: str | None = None,
     store: Store | None = None,
     audit: AuditLogger | None = None,
@@ -77,15 +78,21 @@ def build_agents(
     audit = audit or AuditLogger(ROOT / "data" / "audit.jsonl")
     adapter_registry = adapter_registry or AdapterRegistry(ROOT / "config" / "marketplace_slots.json")
     adapter_registry.begin_run()
+    if loop is None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # Preserve synchronous construction support for identity-only callers.
+            loop = None
     # This workflow is intentionally self-contained: the three agents live
     # inside the same API process, so route their signed messages directly to
     # the local Bureau receiver instead of depending on public Almanac records.
     bureau_port = _free_port()
     local_submit_endpoint = f"http://127.0.0.1:{bureau_port}/submit"
     agents = {
-        "scout": _LocalWorkflowAgent(name="signal-scout", seed=_seed("SCOUT_SEED")),
-        "researcher": _LocalWorkflowAgent(name="account-researcher", seed=_seed("RESEARCHER_SEED")),
-        "strategist": _LocalWorkflowAgent(name="outreach-strategist", seed=_seed("STRATEGIST_SEED")),
+        "scout": _LocalWorkflowAgent(name="signal-scout", seed=_seed("SCOUT_SEED"), loop=loop),
+        "researcher": _LocalWorkflowAgent(name="account-researcher", seed=_seed("RESEARCHER_SEED"), loop=loop),
+        "strategist": _LocalWorkflowAgent(name="outreach-strategist", seed=_seed("STRATEGIST_SEED"), loop=loop),
     }
     if len({agent.address for agent in agents.values()}) != 3:
         raise ValueError("Agent seeds must resolve to three distinct uAgent addresses.")
@@ -266,7 +273,7 @@ def build_agents(
         state["drafts"] = message.drafts
         state["complete"].set()
 
-    bureau = Bureau(agents=list(agents.values()), port=bureau_port)
+    bureau = Bureau(agents=list(agents.values()), port=bureau_port, loop=loop)
     store.save_run(run_id, profile.mode, data_label, datetime.now(timezone.utc).isoformat())
     audit.append("orchestrator", "run_started", details={"run_id": run_id, "mode": profile.mode})
     return bureau, agents, state["complete"], state
@@ -285,6 +292,7 @@ async def run_demo(
     audit = AuditLogger(ROOT / "data" / "audit.jsonl")
     bureau, agents, complete, state = build_agents(
         profile,
+        loop=asyncio.get_running_loop(),
         run_id=run_id,
         store=store,
         audit=audit,
