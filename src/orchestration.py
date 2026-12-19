@@ -170,6 +170,11 @@ def build_agents(
         await ctx.send(agents["researcher"].address, message)
         trace("scout", "researcher", ScoutToResearcher, message)
 
+    # This endpoint runs a finite workflow once. Keep the interval registration
+    # for standalone Bureau use, while exposing the same agent callback for the
+    # request runner to trigger after every startup hook has completed.
+    state["dispatch_workflow"] = start_workflow
+
     @agents["researcher"].on_message(model=ScoutToResearcher)
     async def research(ctx: Context, sender: str, message: ScoutToResearcher) -> None:
         if sender != agents["scout"].address:
@@ -301,6 +306,8 @@ async def run_demo(
         agent.setup()
     server_task = asyncio.create_task(bureau._server.serve())
     try:
+        await asyncio.wait_for(state["started"].wait(), timeout=min(timeout, 10))
+        await state["dispatch_workflow"](agents["scout"]._build_context())
         await asyncio.wait_for(complete.wait(), timeout=timeout)
     finally:
         server = getattr(bureau._server, "_server", None)
