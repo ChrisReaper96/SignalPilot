@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: signalpilot-demo
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /api/health
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    envVars:
+      - key: DATA_MODE
+        value: local_demo
+      - key: GLASSER_ENABLED
+        value: "false"
+      - key: AGENTVERSE_SCORER_ADDRESS
+        sync: false

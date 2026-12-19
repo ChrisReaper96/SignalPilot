@@ -57,6 +57,8 @@ def build_agents(
     store: Store | None = None,
     audit: AuditLogger | None = None,
     adapter_registry: AdapterRegistry | None = None,
+    signals_override: list[Any] | None = None,
+    data_label: str = "LOCAL_SEED_DATA",
 ) -> tuple[Bureau, dict[str, Agent], asyncio.Event, dict[str, Any]]:
     """Create three distinct uAgents connected by typed, real uAgents messages."""
     run_id = run_id or str(uuid.uuid4())
@@ -79,7 +81,7 @@ def build_agents(
         "opportunities": [],
         "drafts": [],
         "adapters": [],
-        "data_label": "LOCAL_SEED_DATA",
+        "data_label": data_label,
         "complete": asyncio.Event(),
         "started": asyncio.Event(),
         "startup_count": 0,
@@ -137,10 +139,10 @@ def build_agents(
     async def start_workflow(ctx: Context) -> None:
         if state["signals"] or state["complete"].is_set():
             return
-        signals = demo_signals(profile)
+        signals = signals_override if signals_override is not None else demo_signals(profile)
         state["signals"] = signals
         state["sent_at"]["scout"] = time.perf_counter()
-        message = ScoutToResearcher(run_id=run_id, profile=profile, signals=signals)
+        message = ScoutToResearcher(run_id=run_id, profile=profile, signals=signals, data_label=data_label)
         await ctx.send(agents["researcher"].address, message)
         trace("scout", "researcher", ScoutToResearcher, message)
 
@@ -205,7 +207,12 @@ def build_agents(
         state["opportunities"] = opportunities
         for opportunity in opportunities:
             store.save_opportunity(run_id, opportunity)
-        reply = ResearchToStrategist(run_id=run_id, profile=message.profile, opportunities=opportunities)
+        reply = ResearchToStrategist(
+            run_id=run_id,
+            profile=message.profile,
+            opportunities=opportunities,
+            data_label=message.data_label,
+        )
         state["sent_at"]["researcher"] = time.perf_counter()
         await ctx.send(agents["strategist"].address, reply)
         trace("researcher", "strategist", ResearchToStrategist, reply, (state["sent_at"]["researcher"] - started) * 1000)
@@ -219,7 +226,7 @@ def build_agents(
         state["drafts"] = drafts
         for draft in drafts:
             store.save_draft(run_id, draft)
-        final = WorkflowComplete(run_id=run_id, drafts=drafts)
+        final = WorkflowComplete(run_id=run_id, drafts=drafts, data_label=message.data_label)
         await ctx.send(agents["scout"].address, final)
         trace("strategist", "scout", WorkflowComplete, final)
 
@@ -231,18 +238,34 @@ def build_agents(
         state["complete"].set()
 
     bureau = Bureau(agents=list(agents.values()), port=_free_port())
-    store.save_run(run_id, profile.mode, "LOCAL_SEED_DATA", datetime.now(timezone.utc).isoformat())
+    store.save_run(run_id, profile.mode, data_label, datetime.now(timezone.utc).isoformat())
     audit.append("orchestrator", "run_started", details={"run_id": run_id, "mode": profile.mode})
     return bureau, agents, state["complete"], state
 
 
-async def run_demo(profile: BusinessProfile | None = None, timeout: float = 20) -> dict[str, Any]:
+async def run_demo(
+    profile: BusinessProfile | None = None,
+    timeout: float = 20,
+    *,
+    signals_override: list[Any] | None = None,
+    data_label: str = "LOCAL_SEED_DATA",
+) -> dict[str, Any]:
     profile = profile or BusinessProfile()
     run_id = str(uuid.uuid4())
     store = Store(ROOT / "data" / "signalpilot.sqlite")
     audit = AuditLogger(ROOT / "data" / "audit.jsonl")
-    bureau, agents, complete, state = build_agents(profile, run_id=run_id, store=store, audit=audit)
-    print("DEMO: LOCAL_SEED_DATA - no live web or marketplace calls are being made.")
+    bureau, agents, complete, state = build_agents(
+        profile,
+        run_id=run_id,
+        store=store,
+        audit=audit,
+        signals_override=signals_override,
+        data_label=data_label,
+    )
+    if data_label == "LOCAL_SEED_DATA":
+        print("DEMO: LOCAL_SEED_DATA - no live web or marketplace calls are being made.")
+    else:
+        print(f"DEMO: {data_label} - user-provided signal; no external verification performed.")
     for agent in agents.values():
         print(f"DEMO: {agent.name} address: {agent.address}")
     # The normal Bureau.run_async() owns the whole event loop and has a broad

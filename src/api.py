@@ -9,6 +9,7 @@ from typing import Any, Literal
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from uagents import Agent
 
@@ -198,3 +199,11 @@ async def decide(opportunity_id: str, request: DecisionRequest) -> dict[str, Any
 @app.get("/api/audit")
 async def get_audit(limit: int = 100) -> dict[str, Any]:
     return {"events": _audit_rows(max(1, min(limit, 500)))}
+
+
+# In the container deployment the built React app is served by this same
+# process, keeping the dashboard and API on one HTTPS origin. Local Vite
+# development remains separate and uses its /api proxy.
+frontend_dist = ROOT / "frontend" / "dist"
+if frontend_dist.is_dir():
+    app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="frontend")
