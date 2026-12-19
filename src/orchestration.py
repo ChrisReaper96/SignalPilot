@@ -13,6 +13,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 from uagents import Agent, Bureau, Context
+from uagents.resolver import RulesBasedResolver
 
 from src.adapters.registry import AdapterRegistry
 from src.agents.researcher_agent import score_opportunity
@@ -66,6 +67,11 @@ def build_agents(
     audit = audit or AuditLogger(ROOT / "data" / "audit.jsonl")
     adapter_registry = adapter_registry or AdapterRegistry(ROOT / "config" / "marketplace_slots.json")
     adapter_registry.begin_run()
+    # This workflow is intentionally self-contained: the three agents live
+    # inside the same API process, so route their signed messages directly to
+    # the local Bureau receiver instead of depending on public Almanac records.
+    bureau_port = _free_port()
+    local_submit_endpoint = f"http://127.0.0.1:{bureau_port}/submit"
     agents = {
         "scout": Agent(name="signal-scout", seed=_seed("SCOUT_SEED")),
         "researcher": Agent(name="account-researcher", seed=_seed("RESEARCHER_SEED")),
@@ -73,6 +79,14 @@ def build_agents(
     }
     if len({agent.address for agent in agents.values()}) != 3:
         raise ValueError("Agent seeds must resolve to three distinct uAgent addresses.")
+    for agent in agents.values():
+        agent._resolver = RulesBasedResolver(
+            {
+                peer.address: local_submit_endpoint
+                for peer in agents.values()
+                if peer.address != agent.address
+            }
+        )
 
     state: dict[str, Any] = {
         "seq": 0,
@@ -237,7 +251,7 @@ def build_agents(
         state["drafts"] = message.drafts
         state["complete"].set()
 
-    bureau = Bureau(agents=list(agents.values()), port=_free_port())
+    bureau = Bureau(agents=list(agents.values()), port=bureau_port)
     store.save_run(run_id, profile.mode, data_label, datetime.now(timezone.utc).isoformat())
     audit.append("orchestrator", "run_started", details={"run_id": run_id, "mode": profile.mode})
     return bureau, agents, state["complete"], state
